@@ -85,6 +85,19 @@ _PACK_MAX_FILES = 200
 _PACK_MAX_BYTES = 10 * 1024 * 1024
 
 
+# The engine replaces only the pack's top-level tools/__init__.py with a stub;
+# importing "<family>.kernels" on the node still runs tools/<family>/__init__.py
+# and tools/common.py, which import pydantic. Every pip-built node environment
+# therefore needs it, whatever the kernel's own pip_deps say.
+PACK_BASE_DEPS = ["pydantic>=2,<3"]
+
+
+def _with_base_deps(pip_deps: list[str] | None) -> list[str]:
+    deps = list(pip_deps or [])
+    names = {d.split("[")[0].split("<")[0].split(">")[0].split("=")[0].split("~")[0].strip().lower() for d in deps}
+    return deps + [d for d in PACK_BASE_DEPS if d.split(">")[0].lower() not in names]
+
+
 def _collect_kernel_manifest() -> dict:
     """Gather DISPATCH_KERNELS from every tool family that declares one."""
     from .server import configured_tool_module_names
@@ -97,7 +110,10 @@ def _collect_kernel_manifest() -> dict:
             module = importlib.import_module(name)
         except Exception:  # noqa: BLE001 - manifest stays useful without a family
             continue
-        kernels.update(getattr(module, "DISPATCH_KERNELS", {}) or {})
+        for key, entry in (getattr(module, "DISPATCH_KERNELS", {}) or {}).items():
+            entry = dict(entry)
+            entry["pip_deps"] = _with_base_deps(entry.get("pip_deps"))
+            kernels[key] = entry
     return kernels
 
 
@@ -211,6 +227,8 @@ def run_kernel(function: str, args: dict, pip_deps: list[str] | None = None,
     if site == "local":
         raise RuntimeError("run_kernel called with local dispatch - use the kernel directly.")
     run = _engine()[site]
+    if env_lock is False or not (TOOLS_DIR / ENV_LOCK).exists():
+        pip_deps = _with_base_deps(pip_deps)  # pip-built node env: see PACK_BASE_DEPS
     try:
         shape = {k: v for k, v in (("tasks_per_node", tasks_per_node), ("cpus_per_task", cpus_per_task),
                                    ("gpus_per_task", gpus_per_task)) if v}

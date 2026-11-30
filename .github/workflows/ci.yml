@@ -43,7 +43,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --locked --extra dev
-      - run: uv run pytest -m "network" -v --tb=short
+      # exit code 5 = no network tests collected; that is fine for servers without downloads
+      - run: uv run pytest -m "network" -v --tb=short || [ $? -eq 5 ]
 
   build:
     if: github.event_name != 'schedule'

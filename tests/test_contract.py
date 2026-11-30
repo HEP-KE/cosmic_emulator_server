@@ -154,6 +154,34 @@ def test_dispatch_kernels_resolve():
         assert callable(getattr(mod, fn)), f"kernel {key}: {k['function']} is not importable"
 
 
+_NODE_IMPORT = """
+import importlib, json, sys, types
+sys.modules["matplotlib"] = None   # never installed in a kernel environment
+sys.modules["mcp"] = None
+stub = types.ModuleType("tools")    # the engine replaces tools/__init__.py with an empty stub
+stub.__path__ = [sys.argv[1]]
+sys.modules["tools"] = stub
+for module in json.loads(sys.argv[2]):
+    importlib.import_module(module)
+"""
+
+
+@hpc_only
+def test_kernels_import_like_on_a_compute_node():
+    import subprocess
+    import sys
+
+    from mcp_server.dispatch import export_dispatch_pack
+
+    modules = sorted({"tools." + k["function"].rpartition(".")[0].removeprefix("tools.")
+                      for k in export_dispatch_pack()["dispatch_pack"]["kernels"].values()
+                      if not (k.get("env_kernel") or k.get("env_setup_required"))})  # env kernels: own stack
+    r = subprocess.run([sys.executable, "-c", _NODE_IMPORT, str(REPO / "tools"), json.dumps(modules)],
+                       capture_output=True, text=True, cwd=REPO)
+    assert r.returncode == 0, ("a kernel module (or its family __init__) imports matplotlib/mcp at module "
+                               f"scope, which the compute node does not have:\n{r.stderr[-1500:]}")
+
+
 @hpc_only
 def test_dispatch_defaults_to_local():
     from mcp_server.dispatch import get_dispatch, remote_site
