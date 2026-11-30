@@ -204,7 +204,7 @@ def _mthmf():
 
 @check("subgrid_emu (CRK-HACC subgrid GP)")
 def _subgrid():
-    import subgrid_emu
+    import subgrid_emu  # noqa: F401 - import check
     return "import OK (SEPIA GP; models load from package data)"
 
 
@@ -235,7 +235,7 @@ def _lace():
 
 @check("forestflow (Lya P3D)", deferred=True)
 def _forestflow():
-    import forestflow
+    import forestflow  # noqa: F401 - import check
     return "import OK"
 
 
@@ -248,7 +248,7 @@ def _21cm():
 
 @check("classy_szfast (emulated CLASS + tSZ)", deferred=True)
 def _classysz():
-    from classy_sz import Class  # first use downloads ~GB of emulator data
+    from classy_sz import Class  # noqa: F401 - import check; first use downloads ~GB of emulator data
     return "import OK"
 
 

@@ -83,7 +83,7 @@ def plot_emulator_curves(
     mixed = len(dimensional) > 1 or (dimensional and len(set(quantities)) > 1)
     if mixed and not allow_mixed_quantities:
         listing = "; ".join(f"{Path(f).name}: {q}"
-                            for f, q in zip(curve_files, quantities))
+                            for f, q in zip(curve_files, quantities, strict=False))
         raise ValueError(
             f"Refusing to overlay different quantities ({listing}) on one "
             "axis. Pass allow_mixed_quantities=true only if intentional.")
@@ -164,7 +164,7 @@ def scan_emulator_parameters(
         lengths = {len(v) for v in scan.values()}
         if len(lengths) > 1:
             raise ValueError("combine='zip' needs equal-length scan lists.")
-        points = list(zip(*scan.values()))
+        points = list(zip(*scan.values(), strict=False))
     else:
         points = list(itertools.product(*scan.values()))
     if len(points) > MAX_SCAN_RUNS:
@@ -181,7 +181,7 @@ def scan_emulator_parameters(
 
     runs, files, errors = [], [], []
     for point in points:
-        values = dict(zip(names, point))
+        values = dict(zip(names, point, strict=False))
         try:
             result = fn(output_dir=output_dir, **fixed, **values)
         except Exception as exc:  # report and keep scanning
@@ -240,7 +240,7 @@ def _scan_figures(runs, names, tool, outdir, slug, title) -> list[str]:
         if not sequential and len(members) > 8:
             members = members[:8]
         group_text = ", ".join(f"{param_symbol(n)} = {_fmt(v)}"
-                               for n, v in zip(rest, key))
+                               for n, v in zip(rest, key, strict=False))
         fig_title = " — ".join(t for t in (title, group_text) if t) or None
         stem = f"scan_{tool}_{slug}" + (f"_{gi}" if len(groups) > 1 else "")
         info = plot_files(
@@ -254,3 +254,8 @@ def _scan_figures(runs, names, tool, outdir, slug, title) -> list[str]:
             colorbar_label=param_symbol(first))
         figures.extend(info["files"])
     return figures
+
+
+# scan_emulator_parameters stays in the default "light" class on purpose: it
+# renders figures, and sharing the light lock with plot_emulator_curves keeps
+# matplotlib (not thread-safe) from ever running in two worker threads at once.

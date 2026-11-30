@@ -1,5 +1,35 @@
 # Environment notes — `cosmic-emu`
 
+## Two tiers: uv `.venv` and the full conda stack
+
+| tier | how | what runs |
+|---|---|---|
+| core (uv) | `uv sync` (server only) / `uv sync --extra emulators` / `uv sync --extra dev` (emulators + test tools) — from the committed `uv.lock` into `.venv`; `run_server.sh` uses it | the MCP server, all 25 tools register; CAMB (linear + HMcode), syren / syren-halofit / syren-baryon, SP(k), Mira-Titan HMF, colossus HMF fits, `convert_cosmology`, `compose_spectra`, plotting, scans over those, HPC dispatch. CI runs this tier. |
+| full (conda) | `bash scripts/setup_env.sh` -> conda env `cosmic-emu` | every active emulator: adds the JAX, PyTorch and TensorFlow clusters, GSL-compiled euclidemu2, git-only emulators and the three vendored patched clones in `external/` (below). The hosted deployment runs this tier. |
+
+Why not everything in uv: the full stack needs a conda-forge GSL for
+euclidemu2's wheel, three locally patched source clones (SEPIA, csstemu,
+LaCE), `--no-deps --ignore-requires-python` installs of two emulators with
+stale metadata pins, and the jaxcapse jax==0.4.x pin that the resolver can
+only satisfy with a specific install order. A universal `uv.lock` cannot
+express any of these, so the lock carries only the pip-clean core and
+`scripts/setup_env.sh` stays the recipe for the rest. In the uv tier, a
+tool whose emulator is missing raises a clear ImportError at call time;
+the tests skip those cases (`needs(...)` in tests/test_tools.py) and run
+them all in the conda env:
+
+```bash
+conda activate cosmic-emu
+python -m pytest -q                      # 51 passed, 4 skipped (data-contract section, n/a)
+python tests/smoke_deploy.py             # every tool through a live MCP session
+```
+
+To serve from the conda env with the standard launcher semantics, run
+`python -m mcp_server --transport streamable-http --port 8003` (always pass
+`--port` in deployment units).
+
+## The full stack
+
 One conda env (Python 3.12, numpy 2.x) runs **every active emulator**.
 Recreate it with `bash scripts/setup_env.sh`; validate with
 `python tests/smoke_env.py` (18 checks) and `python -m pytest tests/ -q`.

@@ -8,6 +8,8 @@ from pydantic import Field, validate_call
 from ..common import (ArtifactResult, downsample_columns, get_cached,
                       param_slug, quiet, resolve_outdir, summary_stats,
                       varied_label, write_csv)
+from .kernels import HMF_DISPATCH_PIP_DEPS
+from .kernels import compute_hmf as _hmf_kernel
 
 _HMF_DEFAULTS = {"Ommh2": 0.147, "Ombh2": 0.022, "Omnuh2": 0.0006,
                  "sigma_8": 0.8, "h": 0.67, "n_s": 0.965,
@@ -15,13 +17,29 @@ _HMF_DEFAULTS = {"Ommh2": 0.147, "Ombh2": 0.022, "Omnuh2": 0.0006,
 
 __all__ = ["compute_hmf", "predict_cluster_gas_params"]
 
-# colossus model names for the theory backends; press74/sheth99 are
-# friends-of-friends multiplicity functions (colossus requires mdef='fof'),
 # Kernel/wrapper split (dispatch contract R1): the computation lives in
 # kernels.py so it can run on an HPC compute node; this module keeps the
-# files, labels, and metadata wherever the server runs.
-from .kernels import HMF_DISPATCH_PIP_DEPS
-from .kernels import compute_hmf as _hmf_kernel
+# files, labels, and metadata wherever the server runs. (colossus model names
+# for the theory backends - press74/sheth99 are friends-of-friends
+# multiplicity functions, colossus requires mdef='fof' - live there too.)
+
+# HPC dispatch manifest (collected by mcp_server.dispatch.export_dispatch_pack):
+# one entry per backend, same kernel. numpy/scipy/pydantic come from the
+# tools/ package import chain.
+DISPATCH_KERNELS = {
+    f"compute_hmf_{backend}": {
+        "function": "halos.kernels.compute_hmf",
+        "args_shape": f"{{'backend': {backend!r}, 'mass_def': "
+                      + ("'200c'" if backend == "miratitan" else
+                         "'fof'" if backend in ("sheth_tormen", "press_schechter") else "'200c'|'200m'|'500c'")
+                      + ", 'cosmo': {Ommh2, Ombh2, Omnuh2, n_s, h, sigma_8, w_0, w_a}, "
+                      "'masses': [M in Msun/h], 'z': float, 'random_seed': int (default 0)}",
+        "pip_deps": ["numpy", "scipy", "pydantic"] + list(deps),
+        "duration_hint_s": 900,
+        "returns": "{dn_dlnM: [...] in (Mpc/h)^-3, emulator_std: [...] RELATIVE (fractional) error}",
+    }
+    for backend, deps in HMF_DISPATCH_PIP_DEPS.items()
+}
 
 
 def _validate_hmf_args(backend: str, mass_def: str) -> None:
@@ -93,12 +111,13 @@ def compute_hmf(
 
     site = remote_site()
     if site:
+        entry = DISPATCH_KERNELS[f"compute_hmf_{backend}"]
         result = run_kernel(
-            "halos.kernels.compute_hmf",
+            entry["function"],
             {"backend": backend, "mass_def": mass_def, "cosmo": cosmo,
              "masses": masses.tolist(), "z": z, "random_seed": random_seed},
-            pip_deps=["numpy", "pydantic"] + HMF_DISPATCH_PIP_DEPS[backend],
-            duration=900,
+            pip_deps=entry["pip_deps"],
+            duration=entry["duration_hint_s"],
         )
         out = result["result"]
         hmf = np.asarray(out["dn_dlnM"], dtype=float)
@@ -201,7 +220,11 @@ def predict_cluster_gas_params(
         status="success", files=[str(path)],
         message=f"Predicted {len(theta)} polytropic gas-model parameters for "
                 f"a log10(M200c)={log10_M200c:g} halo.",
-        metadata={"gas_model_params": dict(zip(names, np.round(theta, 6).tolist())),
+        metadata={"gas_model_params": dict(zip(names, np.round(theta, 6).tolist(), strict=False)),
                   "model": "picasso baseline_576",
                   "note": "see picasso docs for the polytropic profile formulae"},
     )
+
+
+# Dispatchable compute: serialized + heartbeated by the server wrapper.
+compute_hmf.weight = "heavy"

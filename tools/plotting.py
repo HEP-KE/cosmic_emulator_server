@@ -176,7 +176,7 @@ def shorten_labels(labels: list[str]) -> tuple[list[str], str]:
         return out
 
     short = [join(t for t in toks if t not in common) or lab
-             for toks, lab in zip(split, labels)]
+             for toks, lab in zip(split, labels, strict=False)]
     if len(set(short)) < len(short):        # stripping made labels collide
         return labels, ""
     seen, shared_tokens = set(), []

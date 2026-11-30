@@ -1,5 +1,5 @@
 ---
-name: cosmo-tour
+name: emulator-tour
 description: Guided tour of this server — one representative computation per tool family (P(k), modified gravity, CMB, clustering, lensing, baryons, halos, Lyman-alpha), ending with a capability summary. Use for demos or "what can this server do?"
 ---
 

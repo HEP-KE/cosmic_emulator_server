@@ -1,4 +1,4 @@
-"""Server-side skills: named recipes for using the emulator tools well.
+"""Server-side skills: named recipes for using this server's tools well.
 
 A skill is procedural know-how (HOW to combine the tools), as opposed to a
 tool (a capability). Each skill is a markdown file in skills/ with a tiny

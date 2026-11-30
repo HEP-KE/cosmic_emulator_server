@@ -97,6 +97,7 @@ $PIP install git+https://github.com/igmhub/ForestFlow
 
 # --- the server itself ---------------------------------------------------
 $PIP install -e "$REPO_DIR"
+# (the lightweight alternative, server + pip-clean core emulators only: `uv sync --extra emulators`)
 
 echo
 echo "Environment '$ENV_NAME' ready. Validate with:"

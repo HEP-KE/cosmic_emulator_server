@@ -18,7 +18,7 @@ def _goku_box():
     limits = np.loadtxt(os.path.join(os.path.dirname(gokunemu.__file__),
                                      "input_limits-W.txt"))
     names = ["Om", "Ob", "h", "As", "ns", "w0", "wa", "mnu", "Neff", "alphas"]
-    return {n: [float(lo), float(hi)] for n, (lo, hi) in zip(names, limits)}
+    return {n: [float(lo), float(hi)] for n, (lo, hi) in zip(names, limits, strict=False)}
 
 
 # Canonical-parameter training boxes per backend (None = no hard box).

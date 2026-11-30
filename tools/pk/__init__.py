@@ -23,6 +23,29 @@ _DEFAULTS = {"Om": 0.31, "Ob": 0.049, "h": 0.67, "ns": 0.965, "As": 2.1e-9,
 
 _SIGMA8_BACKENDS = {"syren", "syren_halofit", "baccoemu", "miratitan"}
 
+# HPC dispatch manifest (collected by mcp_server.dispatch.export_dispatch_pack).
+# One entry per pip-installable backend: the same kernel function, with that
+# backend's node-side requirements. numpy/scipy/pydantic come from the tools/
+# package import chain (tools.common defines the pydantic result model).
+# csst is local-only: it needs the vendored numpy-2 patch in external/.
+_BASE_PIP_DEPS = ["numpy", "scipy", "pydantic"]
+_KIND_OF = {"camb": "linear", "syren": "linear", "camb_hmcode": "nonlinear",
+            "syren_halofit": "nonlinear", "euclidemu2": "nonlinear",
+            "gokunemu": "nonlinear", "miratitan": "nonlinear"}
+DISPATCH_KERNELS = {
+    f"compute_pk_{backend}": {
+        "function": "pk.backends.compute_pk",
+        "args_shape": "{'kind': " + ("'linear'|'nonlinear'" if backend == "baccoemu" else repr(_KIND_OF[backend]))
+                      + f", 'backend': {backend!r}, 'params': {{Om, Ob, h, ns, As, sigma8|None, mnu, w0, wa}}, "
+                      "'k': [k in h/Mpc], 'z': float}",
+        "pip_deps": _BASE_PIP_DEPS + list(deps),
+        # torch alone can take minutes to install into a fresh job env
+        "duration_hint_s": 1200 if backend == "gokunemu" else 600,
+        "returns": "P(k) as a list on the input k grid, (Mpc/h)^3",
+    }
+    for backend, deps in backends.DISPATCH_PIP_DEPS.items()
+}
+
 # Hard upper k-limits of the nonlinear emulators [h/Mpc]. Checked before the
 # call so the agent gets an actionable message, not an upstream traceback.
 NONLINEAR_K_MAX = {"baccoemu": 4.9, "euclidemu2": 9.4, "csst": 10.0,
@@ -54,13 +77,13 @@ def _run(kind, backend, params, k, z, output_dir, return_data) -> ArtifactResult
                 "vendored patches in external/ (see ENVIRONMENT.md), which "
                 "pip cannot install on a compute node. Use set_dispatch"
                 "('local') for this backend, or pick a dispatchable one.")
+        entry = DISPATCH_KERNELS[f"compute_pk_{backend}"]
         result = run_kernel(
-            "pk.backends.compute_pk",
+            entry["function"],
             {"kind": kind, "backend": backend, "params": params,
              "k": k.tolist(), "z": z},
-            pip_deps=["numpy", "pydantic"] + deps,
-            # torch alone can take minutes to install into a fresh job env
-            duration=1200 if backend == "gokunemu" else 600,
+            pip_deps=entry["pip_deps"],
+            duration=entry["duration_hint_s"],
         )
         pk = np.asarray(result["result"], dtype=float)
         computed_on = result.get("host", site)
@@ -296,3 +319,8 @@ def compose_spectra(
         message=f"Composed {len(curves)} files with '{op}' on "
                 f"{int(keep.sum())} shared k-points.",
         metadata=metadata)
+
+
+# Dispatchable compute: serialized + heartbeated by the server wrapper.
+compute_linear_pk.weight = "heavy"
+compute_nonlinear_pk.weight = "heavy"

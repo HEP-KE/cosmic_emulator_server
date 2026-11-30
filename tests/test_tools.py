@@ -6,6 +6,7 @@ Uses a temp directory for artifacts; each test asserts the ArtifactResult
 contract and basic physical sanity of the numbers.
 """
 
+import importlib.util
 import sys
 import tempfile
 from pathlib import Path
@@ -16,9 +17,24 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from tools.common import read_csv  # noqa: E402
-from tools import analysis, baryons, cmb, gravity, halos, igm, lss, meta, pk  # noqa: E402
+from tools import analysis, baryons, cmb, emulators, gravity, halos, igm, lss, meta, pk  # noqa: E402
 
 OUT = tempfile.mkdtemp(prefix="cosmic_emu_test_")
+
+
+def needs(*modules):
+    """Skip unless every emulator package is importable. The uv env
+    (`uv sync --extra dev`) carries the pip-clean core (camb, symbolic_pofk,
+    pyspk, colossus, MiraTitanHMFemulator); the full stack comes from
+    scripts/setup_env.sh (see ENVIRONMENT.md)."""
+    missing = [m for m in modules if importlib.util.find_spec(m) is None]
+    return pytest.mark.skipif(bool(missing), reason=f"emulator package(s) not installed: {missing} "
+                              "(full stack: scripts/setup_env.sh)")
+
+
+FULL = ("camb", "symbolic_pofk", "pyspk", "colossus", "MiraTitanHMFemulator", "baccoemu", "euclidemu2",
+        "gokunemu", "CEmulator", "pyccl", "emantis", "nDGPemu", "CubicGalileonEmu", "sepia", "jaxcapse",
+        "cosmopower_jax", "jax_cosmo", "pybird", "subgrid_emu", "picasso", "lace")
 
 
 def _ok(result):
@@ -29,25 +45,25 @@ def _ok(result):
 
 
 def test_meta():
-    r = _ok(meta.list_emulators())
+    r = _ok(emulators.list_emulators())
     assert "baccoemu" in r.metadata["emulators"]
-    r = _ok(meta.describe_emulator(name="cubic_galileon"))
+    r = _ok(emulators.describe_emulator(name="cubic_galileon"))
     assert r.metadata["ranges"]["f_phi"] == [0.02, 1.0]
     with pytest.raises(ValueError):
-        meta.describe_emulator(name="nope")
+        emulators.describe_emulator(name="nope")
     # names agents actually tried (tool backend/model names, suite names)
     for alias, key in [("spk", "pyspk"), ("crk_hacc_subgrid", "subgrid_emu"),
                        ("crk-hacc-subgrid", "subgrid_emu"), ("fofr", "emantis"),
                        ("tinker08", "colossus_hmf"), ("BACCO", "baccoemu")]:
-        assert meta.describe_emulator(name=alias).metadata["registry_key"] == key
+        assert emulators.describe_emulator(name=alias).metadata["registry_key"] == key
     with pytest.raises(ValueError, match="ambiguous"):
-        meta.describe_emulator(name="miratitan")
+        emulators.describe_emulator(name="miratitan")
 
 
 def test_skills():
     r = _ok(meta.list_emulator_skills())
     skills = r.metadata["skills"]
-    assert {"cosmo-tour", "pk-crosscheck", "mg-explore",
+    assert {"emulator-tour", "pk-crosscheck", "mg-explore",
             "baryon-budget"} <= set(skills)
     assert all(desc for desc in skills.values()), "every skill needs a description"
     r = _ok(meta.load_emulator_skill(name="pk-crosscheck"))
@@ -57,6 +73,7 @@ def test_skills():
         meta.load_emulator_skill(name="nope")
 
 
+@needs("camb", "symbolic_pofk", "baccoemu")
 def test_linear_pk_backends():
     results = {}
     for backend in ("syren", "camb", "baccoemu"):
@@ -70,6 +87,7 @@ def test_linear_pk_backends():
         assert np.all(np.abs(ratio - 1) < 0.05), f"{backend} deviates >5% from CAMB"
 
 
+@needs(*FULL)
 def test_nonlinear_pk_backends():
     results = {}
     for backend in ("baccoemu", "euclidemu2", "csst", "gokunemu",
@@ -84,6 +102,7 @@ def test_nonlinear_pk_backends():
             f"{backend} deviates >12% from baccoemu"
 
 
+@needs("camb", "symbolic_pofk")
 def test_plot_pk():
     f1 = pk.compute_nonlinear_pk(output_dir=OUT, backend="syren_halofit").files[0]
     f2 = pk.compute_nonlinear_pk(output_dir=OUT, backend="camb_hmcode").files[0]
@@ -92,6 +111,7 @@ def test_plot_pk():
     assert [Path(f).suffix for f in r.files] == [".png", ".pdf"]
 
 
+@needs("emantis", "nDGPemu", "CubicGalileonEmu", "sepia")
 def test_mg_boosts():
     for model, kwargs in [("fofr", {"minus_log10_fR0": 5.0}),
                           ("ndgp", {"H0rc": 1.0}),
@@ -107,6 +127,7 @@ def test_mg_boosts():
     assert "gp_std" in cols
 
 
+@needs("emantis", "baccoemu")
 def test_mg_pk_composed():
     r = _ok(gravity.compute_mg_pk(output_dir=OUT, model="fofr",
                                   baseline="baccoemu", k_max=2.0))
@@ -115,6 +136,7 @@ def test_mg_pk_composed():
     assert r.metadata["baseline"] == "baccoemu"
 
 
+@needs("jaxcapse", "cosmopower_jax")
 def test_cmb_backends_agree():
     r1 = _ok(cmb.compute_cmb_cls(output_dir=OUT, spectrum="TT",
                                  backend="capse"))
@@ -132,13 +154,15 @@ def test_cmb_backends_agree():
     assert r.metadata["axes"] == {"logx": False, "logy": False}
 
 
+@needs("jaxcapse", "cosmopower_jax")
 def test_cmb_pp_capse_only():
     _ok(cmb.compute_cmb_cls(output_dir=OUT, spectrum="PP", backend="capse"))
-    with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="PP requires the capse backend"):
         cmb.compute_cmb_cls(output_dir=OUT, spectrum="PP",
                             backend="cosmopower_jax")
 
 
+@needs("camb", "pybird")
 def test_galaxy_multipoles():
     lin = pk.compute_linear_pk(output_dir=OUT, backend="camb", z=0.5,
                                k_min=1e-4, k_max=1.0, n_points=300).files[0]
@@ -149,6 +173,7 @@ def test_galaxy_multipoles():
     assert cols["P0"][0] > cols["P4"][0]
 
 
+@needs("jax_cosmo", "camb")
 def test_lensing_cls():
     r = _ok(lss.compute_lensing_cls(output_dir=OUT, n_ell=20))
     _, cols = read_csv(r.files[0])
@@ -156,6 +181,7 @@ def test_lensing_cls():
     assert cols["Cl_kappa"][0] > cols["Cl_kappa"][-1]  # decreasing spectrum
 
 
+@needs("pyspk", "baccoemu", "symbolic_pofk")
 def test_baryon_suppression_models():
     for model in ("spk", "bacco", "syren_IllustrisTNG", "syren_SIMBA"):
         r = _ok(baryons.compute_baryon_suppression(output_dir=OUT, model=model))
@@ -166,6 +192,7 @@ def test_baryon_suppression_models():
             f"{model} suppression unphysical"
 
 
+@needs("subgrid_emu", "sepia")
 def test_subgrid_statistic():
     for stat in ("Pk", "GSMF"):
         r = _ok(baryons.emulate_subgrid_statistic(output_dir=OUT, statistic=stat))
@@ -173,6 +200,7 @@ def test_subgrid_statistic():
         assert np.all(cols["gp_std"] >= 0)
 
 
+@needs("MiraTitanHMFemulator")
 def test_hmf():
     r = _ok(halos.compute_hmf(output_dir=OUT))
     _, cols = read_csv(r.files[0])
@@ -180,6 +208,7 @@ def test_hmf():
     assert np.all(np.diff(hmf) < 0), "HMF must decrease with mass"
 
 
+@needs("MiraTitanHMFemulator", "colossus")
 def test_hmf_theory_backends():
     r_emu = _ok(halos.compute_hmf(output_dir=OUT))
     r_t08 = _ok(halos.compute_hmf(output_dir=OUT, backend="tinker08",
@@ -204,11 +233,13 @@ def test_hmf_theory_backends():
         title="HMF: emulator vs Tinker08"))
 
 
+@needs("picasso")
 def test_cluster_gas():
     r = _ok(halos.predict_cluster_gas_params(output_dir=OUT))
     assert len(r.metadata["gas_model_params"]) >= 4
 
 
+@needs("lace")
 def test_lya_p1d():
     r = _ok(igm.emulate_lya_p1d(output_dir=OUT))
     _, cols = read_csv(r.files[0])
@@ -218,6 +249,7 @@ def test_lya_p1d():
 
 # ---------------- feedback-driven behaviors (Aug 17 review) ----------------
 
+@needs("camb", "symbolic_pofk")
 def test_return_data_inline():
     r = _ok(pk.compute_nonlinear_pk(output_dir=OUT, backend="syren_halofit",
                                     n_points=500, return_data=True))
@@ -227,6 +259,7 @@ def test_return_data_inline():
     assert "stats" in r.metadata and "max_Pk" in r.metadata["stats"]
 
 
+@needs("gokunemu")
 def test_in_training_box_flag():
     r = _ok(pk.compute_nonlinear_pk(output_dir=OUT, backend="gokunemu"))
     assert r.metadata["in_training_box"] is True
@@ -237,6 +270,7 @@ def test_in_training_box_flag():
     assert "WARNING" in r.message
 
 
+@needs("camb", "symbolic_pofk", "pyspk")
 def test_plot_refuses_mixed_quantities():
     pk_file = pk.compute_nonlinear_pk(output_dir=OUT, backend="syren_halofit").files[0]
     sup_file = baryons.compute_baryon_suppression(output_dir=OUT, model="spk").files[0]
@@ -246,6 +280,7 @@ def test_plot_refuses_mixed_quantities():
                                       allow_mixed_quantities=True))
 
 
+@needs("camb", "symbolic_pofk", "pyspk")
 def test_compose_spectra():
     pk_file = pk.compute_nonlinear_pk(output_dir=OUT, backend="syren_halofit",
                                       k_min=0.1, k_max=8.0).files[0]
@@ -261,6 +296,7 @@ def test_compose_spectra():
     assert r.metadata["output_quantity"] == "power_spectrum"
 
 
+@needs("baccoemu", "pyspk")
 def test_baryonify_pk():
     pk_file = pk.compute_nonlinear_pk(output_dir=OUT, backend="baccoemu",
                                       k_min=0.1, k_max=4.5).files[0]
@@ -270,6 +306,7 @@ def test_baryonify_pk():
     assert "suppression_stats" in r.metadata
 
 
+@needs("MiraTitanHMFemulator")
 def test_labels_and_filenames_vary():
     r1 = _ok(halos.compute_hmf(output_dir=OUT, sigma_8=0.8))
     r2 = _ok(halos.compute_hmf(output_dir=OUT, sigma_8=0.75))
@@ -278,6 +315,7 @@ def test_labels_and_filenames_vary():
     assert "sigma_8=0.75" in h2["label"]
 
 
+@needs("MiraTitanHMFemulator")
 def test_hmf_reproducible():
     r1 = halos.compute_hmf(output_dir=OUT, random_seed=7)
     r2 = halos.compute_hmf(output_dir=OUT, random_seed=7)
@@ -286,21 +324,23 @@ def test_hmf_reproducible():
     assert np.array_equal(c1["emulator_rel_std"], c2["emulator_rel_std"])
 
 
+@needs("camb")
 def test_convert_cosmology():
-    r = _ok(meta.convert_cosmology(sigma8=0.81))
+    r = _ok(emulators.convert_cosmology(sigma8=0.81))
     conv = r.metadata["conversions"]
     assert abs(conv["hmf_miratitan"]["Ommh2"] - 0.31 * 0.67**2) < 1e-4
     assert 2.7 < conv["cmb"]["ln10As"] < 3.3
     # round-trip: feed the derived As back, sigma8 must come back
-    r2 = _ok(meta.convert_cosmology(As=conv["pk_and_lensing"]["As"]))
+    r2 = _ok(emulators.convert_cosmology(As=conv["pk_and_lensing"]["As"]))
     assert abs(r2.metadata["conversions"]["pk_and_lensing"]["sigma8"] - 0.81) < 0.01
-    r3 = _ok(meta.convert_cosmology(sigma8=0.81, w0=-0.9))
+    r3 = _ok(emulators.convert_cosmology(sigma8=0.81, w0=-0.9))
     assert any("CANNOT" in n for n in r3.metadata["notes"])
 
 
 
 # ---------------- usage-driven additions (Oct 2026 review) ----------------
 
+@needs("emantis", "pyspk")
 def test_boost_times_suppression_crossings():
     b = gravity.compute_mg_boost(output_dir=OUT, model="fofr",
                                  minus_log10_fR0=5.0).files[0]
@@ -320,6 +360,7 @@ def test_bacco_k_max_message():
         pk.compute_nonlinear_pk(output_dir=OUT, backend="baccoemu", k_max=10)
 
 
+@needs("subgrid_emu", "sepia")
 def test_subgrid_real_x_axis():
     r = _ok(baryons.emulate_subgrid_statistic(output_dir=OUT, statistic="Pk"))
     _, cols = read_csv(r.files[0])
@@ -330,6 +371,7 @@ def test_subgrid_real_x_axis():
     assert r.metadata["x_axis"]["column"] == "Mhalo_Msun"
 
 
+@needs(*FULL)
 def test_scan_emulator_parameters():
     r = _ok(analysis.scan_emulator_parameters(
         tool="compute_baryon_suppression", output_dir=OUT,
@@ -377,6 +419,7 @@ def test_skills_reference_real_tools():
         assert not unknown, f"{path.name} names non-tools: {sorted(unknown)}"
 
 
+@needs("emantis", "symbolic_pofk")
 def test_compose_refuses_mixed_redshift():
     b = gravity.compute_mg_boost(output_dir=OUT, z=0.0).files[0]
     s = baryons.compute_baryon_suppression(output_dir=OUT, model="syren_SIMBA",
@@ -385,6 +428,7 @@ def test_compose_refuses_mixed_redshift():
         pk.compose_spectra(spectrum_files=[b, s], output_dir=OUT)
 
 
+@needs(*FULL)
 def test_skill_recipes_run():
     """The scan calls written in the skills, executed as written."""
     cosmo = {"Om": 0.31, "Ob": 0.049, "h": 0.67, "ns": 0.965, "sigma8": 0.81}

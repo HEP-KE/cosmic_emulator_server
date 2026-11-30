@@ -4,13 +4,19 @@ Conventions enforced here and documented in every tool schema:
 - wavenumbers k in h/Mpc, power spectra in (Mpc/h)^3
 - CMB spectra returned as Dl = l(l+1)Cl/2pi in muK^2
 - data flows between tools as CSV file paths, never raw arrays
+- every tool returns ArtifactResult (status, files, message, metadata), built
+  with ok(message, files, **metadata)
+- dispatchable compute tools set ``fn.weight = "heavy"`` (serialized and
+  heartbeated by the server wrapper)
 """
 
 import contextlib
+import functools
 import io
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Literal
+from typing import Any, Literal
 
 import numpy as np
 from pydantic import BaseModel
@@ -22,6 +28,8 @@ if not hasattr(np, "trapz"):
 
 T_CMB_UK = 2.7255e6  # CMB monopole temperature in microkelvin
 
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
 
 class ArtifactResult(BaseModel):
     """Uniform result contract returned by every tool."""
@@ -30,6 +38,54 @@ class ArtifactResult(BaseModel):
     files: list[str]
     message: str
     metadata: dict[str, Any]
+
+
+def ok(message: str, files: list | None = None, **metadata) -> ArtifactResult:
+    return ArtifactResult(status="success", files=[str(f) for f in (files or [])],
+                          message=message, metadata=metadata)
+
+
+# ---------------------------------------------------------------- data kinds
+# Shared HEP-KE vocabulary (see _standard/STANDARD.md). This is an analysis
+# server (theory predictions, no dataset registry), so its tools are not
+# tagged; the vocabulary is exported for the generic contract tests.
+DATA_KINDS: dict = {
+    "catalog": "object-level data: catalogs, photometry, light curves, shear catalogs, maps",
+    "summary_statistic": "measurements reduced from catalogs/maps, with covariance: correlation functions, "
+                         "power spectra / bandpowers, BAO distances, Hubble diagrams, binned counts, n(z), "
+                         "selection functions",
+    "published_result": "published inference products: posterior chains, parameter constraints, best-fit "
+                        "theory; for comparison only, never an analysis input",
+    "meta": "discovery / skills",
+}
+COMPARISON_ONLY_NOTICE = ("Published inference product, for comparison only: compare it with your own analysis "
+                          "of catalogs / summary statistics; do not feed it into fits as a measurement, and "
+                          "label it as a published result in reports.")
+
+
+def data_kind(kind):
+    """Declare what kind of data a tool works on (put ABOVE @validate_call):
+    "catalog", "summary_statistic", "published_result" or "meta".
+
+    Sets ``fn.data_kind``; stamps ``metadata["data_kind"]`` on results, and
+    published-result tools also get ``metadata["comparison_only"]``.
+    """
+    if kind not in DATA_KINDS:
+        raise ValueError(f"data_kind must be one of {list(DATA_KINDS)}")
+
+    def deco(fn):
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            res = fn(*args, **kwargs)
+            if isinstance(res, ArtifactResult):
+                res.metadata.setdefault("data_kind", kind)
+                if kind == "published_result":
+                    res.metadata.setdefault("comparison_only", COMPARISON_ONLY_NOTICE)
+            return res
+
+        wrapper.data_kind = kind
+        return wrapper
+    return deco
 
 
 _CACHE: dict[str, Any] = {}
@@ -125,7 +181,7 @@ def write_csv(path: Path, columns: dict[str, np.ndarray], header_lines: list[str
         for line in header_lines:
             f.write(f"# {line}\n")
         f.write(",".join(columns.keys()) + "\n")
-        for row in zip(*arrays):
+        for row in zip(*arrays, strict=False):
             f.write(",".join(f"{x:.8g}" for x in row) + "\n")
 
 
@@ -135,7 +191,7 @@ def read_csv(path_str: str) -> tuple[dict[str, str], dict[str, np.ndarray]]:
     header: dict[str, str] = {}
     lines = path.read_text(encoding="utf-8").splitlines()
     i = 0
-    for i, line in enumerate(lines):
+    for i, line in enumerate(lines):  # noqa: B007 - i is the header length, used after the loop
         if not line.startswith("#"):
             break
         key, _, value = line.lstrip("# ").partition(":")
