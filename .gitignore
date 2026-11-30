@@ -8,3 +8,8 @@ external/*/
 *.bak
 .DS_Store
 background/
+.ruff_cache/
+.venv/
+build/
+dist/
+*.part

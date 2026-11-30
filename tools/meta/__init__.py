@@ -1,176 +1,104 @@
-"""Discovery tools: what emulators exist, what they cover, how to use them well."""
+"""Discovery tools every HEP-KE MCP server carries (generic - copied verbatim).
 
+Names are prefixed with the server's ``skill_prefix`` from pyproject
+([tool.mcp-server]) so several servers can be mounted in one client without
+tool-name collisions:
+
+- every server:                     list_<p>_skills, load_<p>_skill
+- data servers (tools/registry.py): list_<p>_datasets, describe_<p>_dataset
+"""
+
+from __future__ import annotations
+
+import tomllib
 from typing import Annotated
 
 from pydantic import Field, validate_call
 
-from ..common import ArtifactResult, get_cached
-from .registry import EMULATORS
+from ..common import REPO_ROOT, DATA_KINDS, ArtifactResult, ok
 from .skills import skill_index, skill_text
 
-__all__ = ["list_emulators", "describe_emulator", "convert_cosmology",
-           "list_skills", "load_skill"]
+_CFG = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["mcp-server"]
+PREFIX = _CFG["skill_prefix"]
 
 
-@validate_call
-def list_emulators(
-    family: Annotated[str, Field(description="Filter by family: pk, gravity, cmb, lss, baryons, halos, igm. Empty string = all.")] = "",
+def _datasets() -> dict:
+    from ..registry import DATASETS
+    return DATASETS
+
+
+def _list_datasets(
+    kind: Annotated[str | None, Field(description="Only datasets offering this kind of product: 'catalog', "
+                                      "'summary_statistic' or 'published_result'. null = all.")] = None,
 ) -> ArtifactResult:
-    """List the cosmological emulators available on this server.
+    """List the public datasets this server exposes. Call this first.
 
-    Call this first to discover what the server can compute. Each entry gives
-    the emulator family, its role, which tools expose it, and its status
-    ("active" = callable now; "deferred" = installed but not yet exposed).
-    Use describe_emulator for parameter ranges and unit conventions.
+    Products are grouped as catalogs (object-level data), summary statistics
+    (measurements with covariance) and published results (chains / parameter
+    constraints, for comparison only). Build analyses on catalogs and summary
+    statistics. Each entry also gives access (bundled vs downloaded on first
+    use) and which tools read it.
     """
-    entries = {
-        name: {"family": e["family"], "role": e["role"],
-               "tools": e["tools"], "status": e["status"]}
-        for name, e in EMULATORS.items()
-        if not family or e["family"] == family
-    }
-    active = sum(1 for e in entries.values() if e["status"] == "active")
-    return ArtifactResult(
-        status="success",
-        files=[],
-        message=f"{len(entries)} emulators ({active} active). "
-                "Families: pk, gravity, cmb, lss, baryons, halos, igm.",
-        metadata={"emulators": entries},
-    )
+    ds = _datasets()
+    kinds = ("catalog", "summary_statistic", "published_result")
+    if kind is not None and kind not in kinds:
+        return ok(f"Unknown kind {kind!r}; use one of {kinds}.", datasets={})
+    brief = {k: {kk: v.get(kk) for kk in ("title", "products", "access", "tools")}
+             for k, v in ds.items() if kind is None or v.get("products", {}).get(kind)}
+    counts = {t: sum(1 for v in ds.values() if v.get("products", {}).get(t)) for t in kinds}
+    return ok(f"{len(brief)} datasets. With catalogs / summary statistics / published results: "
+              f"{counts['catalog']}/{counts['summary_statistic']}/{counts['published_result']}. "
+              "Published results are for comparison only. "
+              f"Use describe_{PREFIX}_dataset for details.",
+              datasets=brief, kinds={k: DATA_KINDS[k] for k in kinds}, counts=counts)
 
 
-@validate_call
-def describe_emulator(
-    name: Annotated[str, Field(min_length=1, description="Emulator key from list_emulators, e.g. 'baccoemu'.")],
+def _describe_dataset(
+    name: Annotated[str, Field(min_length=1, description="Dataset key from the list tool.")],
 ) -> ArtifactResult:
-    """Full metadata for one emulator: parameter ranges, units, accuracy, citation.
-
-    Always check the parameter ranges here before calling a compute tool —
-    emulators silently extrapolate (neural networks) or error (Gaussian
-    processes) outside their training box.
-    """
-    if name not in EMULATORS:
-        raise ValueError(
-            f"Unknown emulator '{name}'. Valid: {', '.join(sorted(EMULATORS))}")
-    return ArtifactResult(
-        status="success",
-        files=[],
-        message=f"{name}: {EMULATORS[name]['role']}",
-        metadata=EMULATORS[name],
-    )
+    """Full description of one dataset: products, units, conventions, URLs, citation."""
+    ds = _datasets()
+    if name not in ds:
+        raise ValueError(f"Unknown dataset {name!r}. Available: {', '.join(ds)}")
+    return ok(f"Dataset {name}.", dataset=ds[name])
 
 
-@validate_call
-def convert_cosmology(
-    Om: Annotated[float, Field(ge=0.1, le=0.6, description="Total matter density Omega_m")] = 0.31,
-    Ob: Annotated[float, Field(ge=0.02, le=0.08)] = 0.049,
-    h: Annotated[float, Field(ge=0.5, le=0.9)] = 0.67,
-    ns: Annotated[float, Field(ge=0.8, le=1.1)] = 0.965,
-    As: Annotated[float | None, Field(ge=5e-10, le=5e-9, description="Give As OR sigma8 (one required). If both, As wins and sigma8 is recomputed.")] = None,
-    sigma8: Annotated[float | None, Field(ge=0.4, le=1.3, description="sigma8 at z=0")] = None,
-    mnu: Annotated[float, Field(ge=0.0, le=1.0, description="Sum of neutrino masses in eV")] = 0.0,
-    w0: Annotated[float, Field(ge=-2.0, le=-0.3)] = -1.0,
-    wa: Annotated[float, Field(ge=-3.0, le=1.0)] = 0.0,
-    tau: Annotated[float, Field(ge=0.01, le=0.15, description="Optical depth (only enters the CMB parameterization)")] = 0.055,
-) -> ArtifactResult:
-    """Translate one cosmology into every parameterization this server's tools use.
+def _list_skills() -> ArtifactResult:
+    """List this server's skills: named multi-tool recipes.
 
-    Different families take different conventions (P(k)/lensing: Om, Ob, h,
-    sigma8; HMF: physical densities Ommh2/Ombh2/Omnuh2; CMB: omega_b,
-    omega_cdm, ln10As — no sigma8 or w0). This tool does the exact
-    CAMB-backed mapping in one call so nothing is hand-converted: give
-    (As OR sigma8) plus the rest, get back the argument dict for each tool
-    family, ready to paste into the corresponding compute call. The
-    As<->sigma8 conversion solves the actual Boltzmann amplitude relation
-    (not a fit). NOTE: w0/wa cannot be forwarded to the CMB emulators
-    (their training space is LCDM) — flagged in the response when w0 != -1.
-    """
-    import numpy as np
-
-    if As is None and sigma8 is None:
-        raise ValueError("Provide As or sigma8 (one of the two amplitudes).")
-
-    from ..pk import backends as pk_backends
-
-    if As is not None:
-        params = {"Om": Om, "Ob": Ob, "h": h, "ns": ns, "As": As,
-                  "sigma8": None, "mnu": mnu, "w0": w0, "wa": wa}
-        sigma8_out = pk_backends.camb_sigma8(params)
-        As_out = As
-    else:
-        # invert sigma8 -> As: amplitude scales linearly with As
-        As_ref = 2.1e-9
-        params = {"Om": Om, "Ob": Ob, "h": h, "ns": ns, "As": As_ref,
-                  "sigma8": None, "mnu": mnu, "w0": w0, "wa": wa}
-        s8_ref = pk_backends.camb_sigma8(params)
-        As_out = As_ref * (sigma8 / s8_ref) ** 2
-        sigma8_out = sigma8
-
-    omega_nu = mnu / 93.14
-    conversions = {
-        "pk_and_lensing": {"Om": Om, "Ob": Ob, "h": h, "ns": ns,
-                           "As": round(As_out, 15), "sigma8": round(sigma8_out, 5),
-                           "mnu": mnu, "w0": w0, "wa": wa},
-        "hmf_miratitan": {"Ommh2": round(Om * h**2, 6),
-                          "Ombh2": round(Ob * h**2, 6),
-                          "Omnuh2": round(omega_nu, 6),
-                          "sigma_8": round(sigma8_out, 5), "h": h,
-                          "n_s": ns, "w_0": w0, "w_a": wa},
-        "cmb": {"omega_b": round(Ob * h**2, 6),
-                "omega_cdm": round((Om - Ob) * h**2 - omega_nu, 6),
-                "h": h, "tau": tau, "ns": ns,
-                "ln10As": round(float(np.log(As_out * 1e10)), 5)},
-    }
-    notes = ["sigma8 is sigma8(z=0)",
-             "cmb.omega_cdm excludes the neutrino density (physical CDM only)"]
-    if w0 != -1.0 or wa != 0.0:
-        notes.append("WARNING: w0/wa CANNOT be forwarded to the CMB emulators "
-                     "(LCDM training space) — the cmb block above ignores them")
-    return ArtifactResult(
-        status="success", files=[],
-        message=f"Converted: sigma8(z=0)={sigma8_out:.4f} <-> As={As_out:.4e} "
-                f"(ln10As={conversions['cmb']['ln10As']}).",
-        metadata={"conversions": conversions, "notes": notes},
-    )
-
-
-@validate_call
-def list_skills() -> ArtifactResult:
-    """List this server's skills: named recipes for multi-tool workflows.
-
-    A skill is procedural know-how — which tools to combine, in what order,
-    with what parameters, and how to interpret the results. Returns one
-    name + description per skill; when a task matches one, call load_skill
-    and follow the loaded instructions.
+    A skill is procedural know-how - which tools to chain, in which order,
+    with what parameters, and how to sanity-check and report. When a task
+    matches one, load it with the load-skill tool and follow it.
     """
     index = skill_index()
-    return ArtifactResult(
-        status="success",
-        files=[],
-        message=f"{len(index)} skills available. Load one with load_skill "
-                "when a task matches its description.",
-        metadata={"skills": index},
-    )
+    return ok(f"{len(index)} skills available. Load one when a task matches its description.",
+              skills=index)
 
 
-@validate_call
-def load_skill(
-    name: Annotated[str, Field(min_length=1, description="Skill name from list_skills, e.g. 'pk-crosscheck'.")],
+def _load_skill(
+    name: Annotated[str, Field(min_length=1, description="Skill name from the list-skills tool.")],
 ) -> ArtifactResult:
-    """Load the full instructions of a named skill; then follow them.
-
-    Skills encode validated workflows over this server's tools (correct
-    tool ordering, parameter choices, physical sanity checks, and how to
-    report the results).
-    """
+    """Load the full instructions of one of this server's skills and follow them."""
     text = skill_text(name)
     if text is None:
-        raise ValueError(
-            f"No skill named '{name}'. Available: "
-            f"{', '.join(sorted(skill_index()))}")
-    return ArtifactResult(
-        status="success",
-        files=[],
-        message=f"Loaded skill '{name}'. Follow these instructions.",
-        metadata={"instructions": text},
-    )
+        raise ValueError(f"No skill named {name!r}. Available: {', '.join(sorted(skill_index()))}")
+    return ok(f"Loaded skill {name!r}. Follow these instructions.", instructions=text)
+
+
+HAS_REGISTRY = (REPO_ROOT / "tools" / "registry.py").is_file()
+
+_EXPORTS = {}
+if HAS_REGISTRY:
+    _EXPORTS[f"list_{PREFIX}_datasets"] = _list_datasets
+    _EXPORTS[f"describe_{PREFIX}_dataset"] = _describe_dataset
+_EXPORTS[f"list_{PREFIX}_skills"] = _list_skills
+_EXPORTS[f"load_{PREFIX}_skill"] = _load_skill
+for _name, _fn in _EXPORTS.items():
+    _fn = validate_call(_fn)
+    _fn.__name__ = _fn.__qualname__ = _name
+    globals()[_name] = _fn
+
+for _name, _fn in list(_EXPORTS.items()):
+    globals()[_name].data_kind = "meta"
+
+__all__ = list(_EXPORTS)  # noqa: PLE0604 - names depend on skill_prefix

@@ -3,14 +3,18 @@ requires = ["setuptools>=69", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "cosmic-emulator-server"
+name = "cosmo-emulator-server"
 version = "0.1.0"
 description = "Production MCP server exposing cosmological emulators: P(k), modified gravity, CMB, LSS, baryons, halos, IGM."
 readme = "README.md"
-requires-python = ">=3.12"
-# Emulator dependencies are managed by scripts/setup_env.sh (several need
-# git installs, vendored patches, or install-order care) — see ENVIRONMENT.md.
-# Listed here are only the server's own direct needs.
+requires-python = ">=3.11"
+# The server's own needs. The emulators themselves come in two tiers:
+#   [emulators]  pip-clean core (CAMB, syren, SP(k), Mira-Titan HMF, colossus):
+#                `uv sync --extra emulators` (also pulled in by the dev extra)
+#   full stack   JAX / torch / TF clusters, GSL-compiled euclidemu2 and the
+#                vendored patched clones in external/ (SEPIA, csstemu, LaCE):
+#                scripts/setup_env.sh - see ENVIRONMENT.md. Tools whose
+#                emulator is missing raise a clear ImportError at call time.
 dependencies = [
     "mcp[cli]>=1.27,<2",
     "pydantic>=2,<3",
@@ -20,11 +24,26 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest"]
+emulators = [
+    "camb>=1.5",
+    "colossus>=1.3",
+    "MiraTitanHMFemulator",
+    "pyspk>=2",
+    "symbolic_pofk @ git+https://github.com/DeaglanBartlett/symbolic_pofk",
+]
+dev = ["pytest", "anyio", "ruff", "cosmo-emulator-server[emulators]"]
+# hpc = ["hep-genesis[iri]"]  # server-side dispatch: pip install -e <hep-genesis-agent>/backend[iri]
 
 [tool.mcp-server]
+name = "Cosmic Emulator MCP Server"
+skill_prefix = "emulator"
+port = 8003
+hpc = true
+tags = ["analysis", "cosmology"]
+instructions_file = "mcp_server/INSTRUCTIONS.md"
 tool_modules = [
     "tools.meta",
+    "tools.emulators",
     "tools.pk",
     "tools.gravity",
     "tools.cmb",
@@ -32,6 +51,8 @@ tool_modules = [
     "tools.baryons",
     "tools.halos",
     "tools.igm",
+    "tools.analysis",
+    "mcp_server.dispatch",
 ]
 
 [tool.setuptools.packages.find]
@@ -41,3 +62,15 @@ include = ["mcp_server*", "tools*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+markers = [
+    "network: needs internet (deselect with -m 'not network')",
+    "slow: takes more than ~30 s (deselect with -m 'not slow')",
+]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["external", "data", "background"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "B008"]

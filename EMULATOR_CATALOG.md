@@ -1,7 +1,7 @@
 # Cosmological Emulator Catalog
 
 **Purpose:** master inventory of public cosmological-emulator codes for building the
-`cosmic_emulator_server` MCP server — a production, CPU-hosted service exposing many
+`cosmo-emulator-server` MCP server — a production, CPU-hosted service exposing many
 emulators as tools, organized in sub-directories with skills for navigation.
 
 **Compiled:** 2026-08-16, from a five-track web sweep (repos, PyPI, readthedocs,
@@ -27,7 +27,7 @@ Accuracy figures and parameter ranges are the papers'/repos' claims.
 | Code | Output | Install | License | MCP | Notes |
 |---|---|---|---|---|---|
 | CAMB | linear + halofit/HMcode P(k), any cosmology | `pip install camb` | LGPL-mod | A | ~1 s/eval; natural "exact mode" |
-| CLASS | linear + halofit/HMcode P(k) | `pip install classy` (compiles) | CLASS/GPL-like | A | already wrapped in spectra-mcp-server |
+| CLASS | linear + halofit/HMcode P(k) | `pip install classy` (compiles) | CLASS/GPL-like | A | already wrapped in power-spectrum-server |
 | HMcode-python | nonlinear semi-analytic P(k), baryon feedback (log10 T_AGN) | `pip install hmcode` (+ camb) | MIT | A | ~2.5% (HMcode-2020); ~0.1 s |
 | NGenHalofit | recalibrated halofit, ≲1% Planck-neighborhood | Bitbucket, compile C | — | C | dormant; superseded in practice |
 
