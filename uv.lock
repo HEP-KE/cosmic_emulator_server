@@ -385,7 +385,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cosmic-emulator-server"
+name = "cosmo-emulator-server"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
@@ -422,7 +422,7 @@ requires-dist = [
     { name = "anyio", marker = "extra == 'dev'" },
     { name = "camb", marker = "extra == 'emulators'", specifier = ">=1.5" },
     { name = "colossus", marker = "extra == 'emulators'", specifier = ">=1.3" },
-    { name = "cosmic-emulator-server", extras = ["emulators"], marker = "extra == 'dev'" },
+    { name = "cosmo-emulator-server", extras = ["emulators"], marker = "extra == 'dev'" },
     { name = "matplotlib", specifier = ">=3.8" },
     { name = "mcp", extras = ["cli"], specifier = ">=1.27,<2" },
     { name = "miratitanhmfemulator", marker = "extra == 'emulators'" },

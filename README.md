@@ -1,7 +1,7 @@
-# cosmic-emulator-server
+# cosmo-emulator-server
 
-[![CI](https://github.com/HEP-KE/cosmic_emulator_server/actions/workflows/ci.yml/badge.svg)](https://github.com/HEP-KE/cosmic_emulator_server/actions/workflows/ci.yml)
-`analysis` `cosmology` `HPC`  ·  part of the [HEP-KE MCP server library](https://hep-ke.github.io/hep-mcp-servers/)
+[![CI](https://github.com/HEP-KE/cosmo-emulator-server/actions/workflows/ci.yml/badge.svg)](https://github.com/HEP-KE/cosmo-emulator-server/actions/workflows/ci.yml)
+`analysis` `cosmology` `HPC`  ·  part of the [HEP-KE MCP server library](https://hep-ke.github.io/hep-servers/)
 
 Production MCP server exposing public cosmological emulators as agent tools:
 matter power spectra (7 cross-validating nonlinear backends), modified gravity
@@ -126,7 +126,7 @@ Core tier (uv; server + pip-clean emulators: CAMB, syren, SP(k), Mira-Titan
 HMF, colossus):
 
 ```bash
-git clone https://github.com/HEP-KE/cosmic_emulator_server.git && cd cosmic_emulator_server
+git clone https://github.com/HEP-KE/cosmo-emulator-server.git && cd cosmo-emulator-server
 uv sync --extra emulators                # this server's own .venv from uv.lock
 ./run_server.sh                          # stdio (what agent clients launch)
 ./run_server.sh --transport streamable-http --port 8003   # URL endpoint at http://127.0.0.1:8003/mcp
@@ -174,7 +174,7 @@ The server is designed for a plain Linux box behind a reverse proxy:
 Claude Code (from the repo directory, `.mcp.json` is picked up automatically):
 
 ```bash
-claude mcp add emulator -- /path/to/cosmic_emulator_server/run_server.sh
+claude mcp add emulator -- /path/to/cosmo-emulator-server/run_server.sh
 # or with the full conda stack:
 claude mcp add emulator -- $(conda info --base)/envs/cosmic-emu/bin/python -m mcp_server
 ```
@@ -182,7 +182,7 @@ claude mcp add emulator -- $(conda info --base)/envs/cosmic-emu/bin/python -m mc
 or point any MCP client at the hosted endpoint
 `https://cosmic.77-42-88-84.sslip.io/mcp`. Claude Desktop, Codex, ChatGPT,
 Antigravity and hep-genesis-agent: see
-[the library site](https://hep-ke.github.io/hep-mcp-servers/#connect).
+[the library site](https://hep-ke.github.io/hep-servers/#connect).
 
 ## Run on HPC
 
