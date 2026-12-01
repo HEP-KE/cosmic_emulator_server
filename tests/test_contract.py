@@ -28,7 +28,7 @@ HPC = bool(CFG.get("hpc", False))
 HAS_REGISTRY = (REPO / "tools" / "registry.py").is_file()
 
 CATEGORY_TAGS = {"data", "analysis", "trial", "tutorial"}
-DOMAIN_TAGS = {"cosmology", "physics"}
+DOMAIN_TAGS = {"cosmology", "particle-physics", "nuclear-physics"}
 DISPATCH_TOOLS = {"set_dispatch", "get_dispatch", "auth_status", "export_dispatch_pack"}
 
 
